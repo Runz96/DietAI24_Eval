@@ -42,13 +42,14 @@ class DietAI24:
         max_retries: int = 3,
     ):
         load_dotenv()
-        api_key = os.getenv("DEEPSEEK_API_KEY") or os.getenv("OPENAI_API_KEY")
+        api_key = os.getenv("DEEPSEEK_API_KEY")
         if not api_key:
-            raise RuntimeError("DEEPSEEK_API_KEY (or OPENAI_API_KEY) is not set")
+            raise RuntimeError("DEEPSEEK_API_KEY is not set")
+        base_url = "https://api.deepseek.com/v1"
 
         self.client = OpenAI(
             api_key=api_key,
-            base_url="https://api.deepseek.com/v1",
+            base_url=base_url,
         )
 
         self.model = model_name
@@ -85,7 +86,6 @@ class DietAI24:
                     model=self.model,
                     messages=messages,
                     temperature=self.temperature,
-                    max_tokens=max_tokens,
                     timeout=self.request_timeout,
                     response_format=response_format,
                 )
@@ -191,11 +191,19 @@ class DietAI24:
         ]
         try:
             resp = self._chat(messages, max_tokens=220, response_format={"type": "json_object"})
-            txt = resp.choices[0].message.content or ""
-            data = json.loads(txt)
+            txt = resp.choices[0].message.content
+            parsed = getattr(msg, "parsed", None)
+            if parsed is not None:
+                data = parsed
+                txt = json.dumps(parsed)
+            else:
+                txt = msg.content or ""
+                data = json.loads(txt)
+            
         except Exception:
             resp = self._chat(messages, max_tokens=220)
-            txt = resp.choices[0].message.content or ""
+            msg = resp.choices[0].message
+            txt = msg.content or ""
             data = self._extract_json_obj(txt) or {"normalized": meal_text.strip(), "items": []}
 
         # Normalize shape
@@ -231,12 +239,20 @@ class DietAI24:
         out: List[str] = []
         try:
             resp = self._chat(messages, max_tokens=160, response_format={"type": "json_object"})
-            txt = resp.choices[0].message.content or "[]"
-            data = json.loads(txt)
+            msg = resp.choices[0].message
+            parsed = getattr(msg, "parsed", None)
+            if parsed is not None:
+                data = parsed
+                txt = json.dumps(parsed)
+            else:
+                txt = msg.content or "[]"
+                data = json.loads(txt)
+
             if isinstance(data, list):
                 out = [str(x) for x in data if isinstance(x, str)]
             elif isinstance(data, dict) and isinstance(data.get("queries"), list):
                 out = [str(x) for x in data["queries"] if isinstance(x, str)]
+
         except Exception:
             resp = self._chat(messages, max_tokens=160)
             txt = resp.choices[0].message.content or ""
@@ -262,37 +278,6 @@ class DietAI24:
     # STEP 3: Select codes from retrieved context (TEXT-only)
     # -------------------------
 
-    def _get_message_text(self, resp) -> str:
-        try:
-            choice = getattr(resp, "choices", [None])[0]
-            msg = getattr(choice, "message", None) if choice is not None else None
-
-            # dict-like
-            if isinstance(choice, dict):
-                msg = choice.get("message", {}) if choice else {}
-                rc = ""
-                if isinstance(msg, dict):
-                    rc = msg.get("reasoning_content") or (msg.get("reasoning", {}) or {}).get("content", "")
-                content = msg.get("content", "") if isinstance(msg, dict) else ""
-                return ((rc + "\n") if rc else "") + (content or "")
-
-        # object-like
-            reasoning_content = ""
-            if msg is not None:
-                rc_obj = getattr(msg, "reasoning", None)
-                if rc_obj is not None and hasattr(rc_obj, "content") and getattr(rc_obj, "content", None):
-                    reasoning_content = rc_obj.content or ""
-                if hasattr(msg, "reasoning_content") and getattr(msg, "reasoning_content"):
-                    reasoning_content = getattr(msg, "reasoning_content") or reasoning_content
-                content = getattr(msg, "content", "") or ""
-                return ((reasoning_content + "\n") if reasoning_content else "") + content
-        except Exception:
-            pass
-        try:
-            return resp["choices"][0]["message"].get("content", "")  # dict 兜底
-        except Exception:
-            return ""
-
     def _select_codes_from_context(self, meal_text: str, context_text: str) -> Dict[str, Any]:
         """
         Ask model to select only codes present in context that cover all distinct foods in the meal.
@@ -314,11 +299,18 @@ class DietAI24:
         ]
         try:
             resp = self._chat(messages, max_tokens=240, response_format={"type": "json_object"})
-            raw = self._get_message_text(resp) or ""
-            data = json.loads(raw)
+            msg = resp.choices[0].message
+            parsed = getattr(msg, "parsed", None)
+            if parsed is not None:
+                data = parsed
+                raw = json.dumps(parsed)
+            else:
+                raw = msg.content or ""
+                data = json.loads(raw)
         except Exception:
             resp = self._chat(messages, max_tokens=240)
-            raw = self._get_message_text(resp) or ""
+            msg = resp.choices[0].message
+            raw = msg.content or ""
             data = self._extract_json_obj(raw) or {}
 
         # Normalize
@@ -509,13 +501,20 @@ class DietAI24:
 
         try:
             resp = self._chat(messages, max_tokens=240, response_format={"type": "json_object"})
-            txt = resp.choices[0].message.content or ""
-            data = json.loads(txt)
+            msg = resp.choices[0].message
+            parsed = getattr(msg, "parsed", None)
+            if parsed is not None:
+                data = parsed
+                txt = json.dumps(parsed)
+            else:
+                txt = msg.content or ""
+                data = json.loads(txt)
         except Exception:
             resp = self._chat(messages, max_tokens=240)
-            txt = resp.choices[0].message.content or ""
+            msg = resp.choices[0].message
+            txt = msg.content or ""
             data = self._extract_json_obj(txt) or {"weight_grams": None, "reasoning": txt}
-
+            
         out = {
             "weight_grams": data.get("weight_grams", None),
             "reasoning": data.get("reasoning", ""),
@@ -587,5 +586,3 @@ class DietAI24:
             use_weight_reference=use_weight_reference,
         )
 
-
-        
