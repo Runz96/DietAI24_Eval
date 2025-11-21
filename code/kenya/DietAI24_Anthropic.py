@@ -2,15 +2,16 @@ import os
 import base64
 import json
 from dotenv import load_dotenv
-from anthropic import Anthropic
+import anthropic
+
 
 class DietAI24:
-    def __init__(self, model_name="claude-sonnet-4-20250514", food_list_path="../data/kenya/kenya_food_list.txt"):
+    def __init__(self, model_name, food_list_path="../data/kenya/kenya_food_list.txt"):
         load_dotenv()
         api_key = os.getenv("ANTHROPIC_API_KEY")
         if not api_key:
-            raise RuntimeError("ANTHROPIC_API_KEY is not set")
-        self.client = Anthropic(api_key=api_key)
+            raise RuntimeError("Please set ANTHROPIC_API_KEY in your environment or .env file.")
+        self.client = anthropic.Anthropic(api_key=api_key)
         self.model = model_name
 
         # Load food list and build a general-purpose system prompt
@@ -22,6 +23,7 @@ class DietAI24:
             "Here is a list of common Kenyan foods you know about:\n- " +
             "\n- ".join(kenyan_foods)
         )
+
         self.system_prompt = system_prompt
         self.messages = []
 
@@ -32,35 +34,55 @@ class DietAI24:
     def encode_image_to_base64(self, image_path):
         with open(image_path, "rb") as image_file:
             return base64.b64encode(image_file.read()).decode("utf-8")
-        
+
     def add_user_message(self, text, image_path=None):
-        content = [{"type": "text", "text": text}]
+        content = []
+
         if image_path:
             ext = os.path.splitext(image_path)[-1].lower()
             mime = "image/jpeg" if ext in [".jpg", ".jpeg"] else "image/png"
             image_base64 = self.encode_image_to_base64(image_path)
-            # NEW: request higher image detail
-            content.append({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": mime,
-                    "data": image_base64,
+            content.append(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": mime,
+                        "data": image_base64,
+                    },
                 }
-            })
+            )
+
+        content.append({"type": "text", "text": text})
+
         self.messages.append({"role": "user", "content": content})
-        
+
     def get_response(self, max_tokens=500):
-        # NEW: temperature=0 and JSON-only response_format
         response = self.client.messages.create(
             model=self.model,
             system=self.system_prompt,
             messages=self.messages,
             max_tokens=max_tokens,
-            temperature=0
+            temperature=0,
         )
-        reply = response.content[0].text
-        self.messages.append({"role": "assistant", "content": [{"type": "text", "text": reply}]})
+
+        parts = []
+        for block in response.content:
+            if hasattr(block, "type") and block.type == "text":
+                parts.append(block.text)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                parts.append(block.get("text", ""))
+
+        reply = "".join(parts).strip()
+
+        if reply:
+            self.messages.append(
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": reply}],
+                }
+            )
+
         return reply
 
     def reset_conversation(self):
@@ -81,7 +103,7 @@ class DietAI24:
                 '}\n'
                 "Only a single food name. Do not list multiple food names. Use null if unsure."
             ),
-            image_path=image_path
+            image_path=image_path,
         )
         return self.get_response()
 
